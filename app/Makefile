@@ -99,15 +99,15 @@ endif
 
 # Shatranj build: the same sources, but with the forked rules header first on
 # the include path and a separate object directory.
-ifneq (,$(filter shatranj shatranj-tests,$(MAKECMDGOALS)))
+ifneq (,$(filter fastshatranj fastshatranj-tests,$(MAKECMDGOALS)))
 	CXXFLAGS += -DBOARD_SHATRANJ
 	INC      := -I$(SHATRANJDIR) -I$(INCDIR) -Ithird_party -Ithird_party/fmt/include
 	BUILDDIR := tmp-shatranj
-	TARGET   := fastchess-shatranj
+	TARGET   := fastshatranj
 endif
 
 # Object directory for the test sources of the shatranj test binary
-ifneq (,$(filter shatranj-tests,$(MAKECMDGOALS)))
+ifneq (,$(filter fastshatranj-tests,$(MAKECMDGOALS)))
 	SHATRANJ_TEST_OBJDIRS := $(BUILDDIR)/$(TESTDIR)
 endif
 
@@ -225,13 +225,13 @@ OBJECTS   := $(patsubst %.cpp,$(BUILDDIR)/%.o,$(filter %.cpp,$(SRC_FILES))) \
 DEPENDS   := $(patsubst %.cpp,$(BUILDDIR)/%.d,$(filter %.cpp,$(SRC_FILES))) \
              $(patsubst %.cc,$(BUILDDIR)/%.d,$(filter %.cc,$(SRC_FILES)))
 
-.PHONY: clean all tests shatranj shatranj-tests FORCE coverage
+.PHONY: clean all tests fastshatranj fastshatranj-tests FORCE coverage
 
 all: $(TARGET)
 
-shatranj: $(TARGET)
+fastshatranj: $(TARGET)
 
-SHATRANJ_TESTS_TARGET := $(BINARY_PATH)/fastchess-shatranj-tests$(SUFFIX)
+SHATRANJ_TESTS_TARGET := $(BINARY_PATH)/fastshatranj-tests$(SUFFIX)
 
 # The shatranj tests link the application (minus its main) so they can also
 # check the PGN output and the termination strings, not just the rules header.
@@ -241,7 +241,7 @@ SHATRANJ_TEST_OBJECTS := $(filter-out $(BUILDDIR)/src/main.o,$(OBJECTS)) \
 
 SHATRANJ_TEST_DEPENDS := $(patsubst %.o,%.d,$(filter-out $(OBJECTS),$(SHATRANJ_TEST_OBJECTS)))
 
-shatranj-tests: $(SHATRANJ_TESTS_TARGET) $(SHATRANJ_RANDOM_MOVER)
+fastshatranj-tests: $(SHATRANJ_TESTS_TARGET) $(SHATRANJ_RANDOM_MOVER)
 	$(SHATRANJ_TESTS_TARGET)
 
 $(SHATRANJ_TESTS_TARGET): $(SHATRANJ_TEST_OBJECTS)
@@ -284,7 +284,7 @@ build_directories:
 	@$(shell mkdir -p $(dir $(OBJECTS)) $(SHATRANJ_TEST_OBJDIRS))
 
 clean:
-	rm -rf $(BUILDDIR) tmp-shatranj $(TARGET) $(TARGET)-tests $(TARGET)-tests.exe $(TARGET).exe ../fastchess-shatranj ../fastchess-shatranj.exe ../fastchess-shatranj-tests ../fastchess-shatranj-tests.exe ../random_mover $(RANDOM_MOVER) $(DUMMY_ENGINE) $(SHATRANJ_RANDOM_MOVER)
+	rm -rf $(BUILDDIR) tmp-shatranj $(TARGET) $(TARGET)-tests $(TARGET)-tests.exe $(TARGET).exe ../fastshatranj ../fastshatranj.exe ../fastshatranj-tests ../fastshatranj-tests.exe ../random_mover $(RANDOM_MOVER) $(DUMMY_ENGINE) $(SHATRANJ_RANDOM_MOVER)
 
 -include $(DEPENDS)
 -include $(SHATRANJ_TEST_DEPENDS)

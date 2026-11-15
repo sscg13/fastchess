@@ -18,14 +18,14 @@ tests: ## Run tests
 	$(MAKE) -C app tests BINARY_PATH=../
 	@echo "Done."
 
-shatranj: ## Build the shatranj variant
-	@echo "Building shatranj.."
-	$(MAKE) -C app shatranj BINARY_PATH=../
+fastshatranj: ## Build the shatranj variant
+	@echo "Building fastshatranj.."
+	$(MAKE) -C app fastshatranj BINARY_PATH=../
 	@echo "Done."
 
-shatranj-tests: ## Build and run the shatranj tests
-	@echo "Running shatranj tests.."
-	$(MAKE) -C app shatranj-tests BINARY_PATH=../
+fastshatranj-tests: ## Build and run the shatranj tests
+	@echo "Running fastshatranj tests.."
+	$(MAKE) -C app fastshatranj-tests BINARY_PATH=../
 	@echo "Done."
 
 coverage: ## Run tests with coverage
@@ -92,4 +92,4 @@ clean: ## Clean up
 help: ## Print this help
 	@egrep -h '\s##\s' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m  %-30s\033[0m %s\n", $$1, $$2}'
 
-.PHONY: all tests shatranj shatranj-tests install manpage install-manpage update-man clean format update-fmt help coverage
+.PHONY: all tests fastshatranj fastshatranj-tests install manpage install-manpage update-man clean format update-fmt help coverage
