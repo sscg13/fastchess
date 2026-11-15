@@ -27,6 +27,14 @@ PgnBuilder::PgnBuilder(const config::Pgn& pgn_config, const MatchData& match, st
 
     const auto is_frc_variant = match.variant == VariantType::FRC;
 
+#ifdef BOARD_SHATRANJ
+    // The shatranj binary only plays shatranj, whatever the config says, so
+    // the tag is unconditional here.
+    constexpr bool is_shatranj_variant = true;
+#else
+    constexpr bool is_shatranj_variant = false;
+#endif
+
     pgn_generator_.addHeader("Event", pgn_config_.event_name);
     pgn_generator_.addHeader("Site", pgn_config_.site);
     pgn_generator_.addHeader("Date", match_.date);
@@ -56,7 +64,9 @@ PgnBuilder::PgnBuilder(const config::Pgn& pgn_config, const MatchData& match, st
         pgn_generator_.addHeader("FEN", match_.fen);
     }
 
-    if (is_frc_variant) {
+    if (is_shatranj_variant) {
+        pgn_generator_.addHeader("Variant", "Shatranj");
+    } else if (is_frc_variant) {
 #ifdef USE_CUTE
         pgn_generator_.addHeader("Variant", "fischerandom");
 #else
@@ -127,6 +137,11 @@ PgnBuilder::PgnBuilder(const config::Pgn& pgn_config, const MatchData& match, st
 }
 
 std::optional<Opening> PgnBuilder::getOpeningClassification(bool is_frc_variant) const {
+#ifdef BOARD_SHATRANJ
+    // ECO/opening names describe chess openings; a shatranj game has none.
+    (void)is_frc_variant;
+    return std::nullopt;
+#else
     chess::Board opening_board;
     opening_board.set960(is_frc_variant);
     opening_board.setFen(match_.fen);
@@ -153,6 +168,7 @@ std::optional<Opening> PgnBuilder::getOpeningClassification(bool is_frc_variant)
     }
 
     return current_opening;
+#endif
 }
 
 std::string PgnBuilder::moveNotation(chess::Board& board, const std::string& move) const noexcept {

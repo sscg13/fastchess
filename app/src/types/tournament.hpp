@@ -36,7 +36,12 @@ struct Tournament {
     MaxMovesAdjudication maxmoves  = {};
     TbAdjudication tb_adjudication = {};
 
+#ifdef BOARD_SHATRANJ
+    // The shatranj binary plays shatranj only, see parseVariant().
+    VariantType variant = VariantType::SHATRANJ;
+#else
     VariantType variant = VariantType::STANDARD;
+#endif
     TournamentType type = TournamentType::ROUNDROBIN;
     int gauntlet_seeds  = 1;
 

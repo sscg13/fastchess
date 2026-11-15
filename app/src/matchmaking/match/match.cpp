@@ -50,6 +50,15 @@ bool isFen(const std::string& line) { return line.find(';') == std::string::npos
         return {GameResultReason::NONE, GameResult::NONE};
     }
 
+#ifdef BOARD_SHATRANJ
+    // A bare king and the 140-ply rule end a shatranj game outright. They have
+    // to be reported as terminal here, otherwise the PV replay below keeps
+    // making moves in a finished game and calls the next one illegal.
+    if (reason == GameResultReason::BARE_KING || reason == GameResultReason::SEVENTY_MOVE_RULE) {
+        return {reason, result};
+    }
+#endif
+
     return {reason, result};
 }
 
@@ -73,6 +82,12 @@ std::string pvWarningFormat(PvWarning warning) {
             return "Warning; Mating PV does not end with checkmate - from {}";
         case PvWarning::BestmoveMismatch:
             return "Warning; Bestmove does not match beginning of last PV - move {} from {}";
+#ifdef BOARD_SHATRANJ
+        case PvWarning::ContinuesAfterBareKing:
+            return "Warning; PV continues after a bare king - move {} from {}";
+        case PvWarning::ContinuesAfterSeventyMoveRule:
+            return "Warning; PV continues after the 140-ply rule - move {} from {}";
+#endif
     }
 
     assert(false);
@@ -87,6 +102,10 @@ bool pvWarningHasMove(PvWarning warning) {
         case PvWarning::ContinuesAfterCheckmate:
         case PvWarning::ContinuesAfterStalemate:
         case PvWarning::BestmoveMismatch:
+#ifdef BOARD_SHATRANJ
+        case PvWarning::ContinuesAfterBareKing:
+        case PvWarning::ContinuesAfterSeventyMoveRule:
+#endif
             return true;
         case PvWarning::IncompleteMatingPv:
         case PvWarning::TooLongMatingPv:
@@ -170,10 +189,10 @@ std::optional<PvCheckResult> checkParsedPvLine(Board board, const engine::UciInf
             }
 #ifdef BOARD_SHATRANJ
             if (gameoverResult.first == GameResultReason::SEVENTY_MOVE_RULE) {
-                return PvCheckResult{PvWarning::ContinuesAfterFiftyMoveRule, move};
+                return PvCheckResult{PvWarning::ContinuesAfterSeventyMoveRule, move};
             }
             if (gameoverResult.first == GameResultReason::BARE_KING) {
-                return PvCheckResult{PvWarning::ContinuesAfterCheckmate, move};
+                return PvCheckResult{PvWarning::ContinuesAfterBareKing, move};
             }
 #endif
             if (gameoverResult.first == GameResultReason::CHECKMATE) {
@@ -448,6 +467,16 @@ bool Match::playMove(Player& us, Player& them) {
         us.setLost();
         them.setWon();
     }
+
+#ifdef BOARD_SHATRANJ
+    // Shatranj reports a bare king from the point of view of the side to move:
+    // the side not to move just replied and has only a king left, so it lost.
+    // The chess rules never return WIN from isGameOver() here.
+    if (gameover.second == GameResult::WIN) {
+        us.setWon();
+        them.setLost();
+    }
+#endif
 
     if (gameover.first != GameResultReason::NONE) {
         data_.termination = MatchTermination::NORMAL;
@@ -935,6 +964,11 @@ std::string Match::convertChessReason(const std::string& color, GameResultReason
 
     if (reason == GameResultReason::SEVENTY_MOVE_RULE) {
         return Match::SEVENTY_MSG;
+    }
+
+    // In shatranj INSUFFICIENT_MATERIAL is only ever K vs K.
+    if (reason == GameResultReason::INSUFFICIENT_MATERIAL) {
+        return Match::BARE_KINGS_MSG;
     }
 #endif
 

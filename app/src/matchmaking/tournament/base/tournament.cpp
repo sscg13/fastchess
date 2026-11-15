@@ -138,8 +138,8 @@ void BaseTournament::create() {
         for (const auto& engine : *config::EngineConfigs) names.push_back(engine.name);
 
         events::json event;
-        event["event"]        = "tournament_started";
-        event["schema"]       = events::SCHEMA;
+        event["event"]  = "tournament_started";
+        event["schema"] = events::SCHEMA;
         std::string ver = version;
         while (!ver.empty() && ver.back() == ' ') ver.pop_back();
 
@@ -148,11 +148,17 @@ void BaseTournament::create() {
         event["total_games"]  = final_matchcount_.load();
         event["games_played"] = initial_matchcount_;
         event["resumed"]      = initial_matchcount_ > 0;
-        event["variant"]      = config.variant == VariantType::FRC ? "frc" : "standard";
-        event["type"]         = config.type == TournamentType::GAUNTLET ? "gauntlet" : "roundrobin";
-        event["concurrency"]  = config.concurrency;
-        event["sprt"]         = config.sprt.enabled;
-        event["thinking"]     = config.events.info;
+        event["variant"]      = [&config]() -> const char* {
+            if (config.variant == VariantType::FRC) return "frc";
+#ifdef BOARD_SHATRANJ
+            if (config.variant == VariantType::SHATRANJ) return "shatranj";
+#endif
+            return "standard";
+        }();
+        event["type"]        = config.type == TournamentType::GAUNTLET ? "gauntlet" : "roundrobin";
+        event["concurrency"] = config.concurrency;
+        event["sprt"]        = config.sprt.enabled;
+        event["thinking"]    = config.events.info;
 
         if (!config.pgn.file.empty()) event["pgn"] = config.pgn.file;
 

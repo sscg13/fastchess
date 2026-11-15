@@ -666,13 +666,22 @@ void parseRepeat(const std::vector<std::string>& params, ArgumentData& argument_
 void parseVariant(std::string_view value, ArgumentData& argument_data) {
     std::string val(value);
 #ifdef BOARD_SHATRANJ
+    // The shatranj binary is compiled against the shatranj rules header, so
+    // shatranj is the only variant it can actually play. Rejecting the others
+    // here is better than silently playing shatranj under a chess label.
     if (val == "shatranj") {
         argument_data.tournament_config.variant = VariantType::SHATRANJ;
         return;
     }
-#endif
+
+    throw fastchess_exception::format(
+        "Error: this build only supports -variant shatranj, got \"{}\". Chess960 (fischerandom) needs chess rules "
+        "and is not available in the shatranj binary.",
+        val);
+#else
     if (val == "fischerandom") argument_data.tournament_config.variant = VariantType::FRC;
     if (val != "fischerandom" && val != "standard") throw fastchess_exception("Unknown variant.");
+#endif
 }
 
 void parseTournament(std::string_view value, ArgumentData& argument_data) {

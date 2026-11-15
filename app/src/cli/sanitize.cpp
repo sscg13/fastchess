@@ -85,6 +85,34 @@ void validateConfig(config::Tournament& config) {
                       config.report_penta);
     }
 
+#ifdef BOARD_SHATRANJ
+    // This binary links the shatranj rules header only. A variant that needs
+    // chess rules cannot be played at all, including via -config.
+    if (config.variant == VariantType::FRC) {
+        throw fastchess_exception("Error: the shatranj build cannot play Chess960 (fischerandom).");
+    }
+
+    // The PGN book reader interprets the move text with chess rules, so it
+    // would silently produce wrong positions instead of failing.
+    if (config.opening.format == FormatType::PGN) {
+        throw fastchess_exception(
+            "Error: PGN opening books are not supported for shatranj, use an EPD book (-openings file=... "
+            "format=epd).");
+    }
+
+    // Syzygy tables hold chess results and the probes read the ferz as a queen
+    // and the alfil as a bishop, so any tablebase result here would be wrong.
+    // Silently ignoring the options would change the tournament result, so this
+    // is a hard error instead of a warning.
+    if (config.tb_adjudication.enabled || config.tb_adjudication.max_pieces != 0 ||
+        config.tb_adjudication.ignore_50_move_rule ||
+        config.tb_adjudication.result_type != config::TbAdjudication::ResultType::BOTH) {
+        throw fastchess_exception(
+            "Error: Syzygy tablebase adjudication (-tb, -tbpieces, -tbignore50, -tbadjudicate) is not available for "
+            "shatranj.");
+    }
+#endif
+
     if (config.variant == VariantType::FRC && config.opening.file.empty()) {
         throw fastchess_exception("Error: Please specify a Chess960 opening book");
     }

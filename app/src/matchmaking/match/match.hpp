@@ -27,6 +27,10 @@ enum class PvWarning {
     TooLongMatingPv,
     MatingPvDoesNotEndWithCheckmate,
     BestmoveMismatch,
+#ifdef BOARD_SHATRANJ
+    ContinuesAfterBareKing,
+    ContinuesAfterSeventyMoveRule,
+#endif
 };
 
 struct PvCheckResult {
@@ -182,6 +186,11 @@ class Match {
 
     [[nodiscard]] bool isStallOrDisconnect() const noexcept { return stall_or_disconnect_; }
 
+    // Maps a game over reason to the string that ends up in the "Finished game"
+    // line, the PGN comment and the -events stream. Public so the test suite can
+    // check the termination strings without playing a game.
+    [[nodiscard]] static std::string convertChessReason(const std::string&, chess::GameResultReason) noexcept;
+
    private:
     void gameLoop(Player& first, Player& second);
 
@@ -208,8 +217,6 @@ class Match {
 
     // returns true if adjudicated
     [[nodiscard]] bool adjudicate(Player& us, Player& them) noexcept;
-
-    [[nodiscard]] static std::string convertChessReason(const std::string&, chess::GameResultReason) noexcept;
 
     bool isLegal(chess::Move move) const noexcept;
 
@@ -249,13 +256,18 @@ class Match {
     inline static constexpr char STALEMATE_MSG[]            = "Draw by stalemate";
     inline static constexpr char CHECKMATE_MSG[]            = "{} mates";
 #ifdef BOARD_SHATRANJ
-    inline static constexpr char SEVENTY_MSG[]       = "Draw by seventy moves rule";
+    // Shatranj terminations. None of these may contain a ':' or the words
+    // "illegal"/"time": OpenBench splits the "Finished game" line on ':' and
+    // classifies by those substrings.
+    inline static constexpr char SEVENTY_MSG[]        = "Draw by 140-ply rule";
     inline static constexpr char STALEMATE_LOSS_MSG[] = "{} wins by stalemate";
-    inline static constexpr char BARE_KING_MSG[]     = "{} wins by bare king";
+    // {} is the colour that was left with only a king, i.e. the loser.
+    inline static constexpr char BARE_KING_MSG[]  = "{} is left with a bare king";
+    inline static constexpr char BARE_KINGS_MSG[] = "Draw by bare kings (K vs K)";
 #endif
-    inline static constexpr char TIMEOUT_MSG[]              = "{} loses on time ({}ms overrun)";
-    inline static constexpr char DISCONNECT_MSG[]           = "{} disconnects";
-    inline static constexpr char STALL_MSG[]                = "{}'s connection stalls";
-    inline static constexpr char INTERRUPTED_MSG[]          = "Game interrupted";
+    inline static constexpr char TIMEOUT_MSG[]     = "{} loses on time ({}ms overrun)";
+    inline static constexpr char DISCONNECT_MSG[]  = "{} disconnects";
+    inline static constexpr char STALL_MSG[]       = "{}'s connection stalls";
+    inline static constexpr char INTERRUPTED_MSG[] = "Game interrupted";
 };
 }  // namespace fastchess

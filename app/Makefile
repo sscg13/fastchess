@@ -13,6 +13,7 @@ BUILDDIR         := tmp
 INCDIR           := src
 RANDOM_MOVER      = $(TESTDIR)/mock/engine/random_mover$(SUFFIX)
 DUMMY_ENGINE      = $(TESTDIR)/mock/engine/dummy_engine$(SUFFIX)
+SHATRANJ_RANDOM_MOVER = $(TESTDIR)/mock/engine/shatranj_random_mover$(SUFFIX)
 
 #Flags, Libraries and Includes
 CXXFLAGS         := -O3 -std=c++17 -Wall -Wextra -DNDEBUG
@@ -103,6 +104,11 @@ ifneq (,$(filter shatranj shatranj-tests,$(MAKECMDGOALS)))
 	INC      := -I$(SHATRANJDIR) -I$(INCDIR) -Ithird_party -Ithird_party/fmt/include
 	BUILDDIR := tmp-shatranj
 	TARGET   := fastchess-shatranj
+endif
+
+# Object directory for the test sources of the shatranj test binary
+ifneq (,$(filter shatranj-tests,$(MAKECMDGOALS)))
+	SHATRANJ_TEST_OBJDIRS := $(BUILDDIR)/$(TESTDIR)
 endif
 
 ifeq ($(scan), yes)
@@ -227,11 +233,19 @@ shatranj: $(TARGET)
 
 SHATRANJ_TESTS_TARGET := $(BINARY_PATH)/fastchess-shatranj-tests$(SUFFIX)
 
-shatranj-tests: $(SHATRANJ_TESTS_TARGET)
+# The shatranj tests link the application (minus its main) so they can also
+# check the PGN output and the termination strings, not just the rules header.
+SHATRANJ_TEST_OBJECTS := $(filter-out $(BUILDDIR)/src/main.o,$(OBJECTS)) \
+                         $(BUILDDIR)/$(TESTDIR)/main.o \
+                         $(BUILDDIR)/$(TESTDIR)/shatranj_test.o
+
+SHATRANJ_TEST_DEPENDS := $(patsubst %.o,%.d,$(filter-out $(OBJECTS),$(SHATRANJ_TEST_OBJECTS)))
+
+shatranj-tests: $(SHATRANJ_TESTS_TARGET) $(SHATRANJ_RANDOM_MOVER)
 	$(SHATRANJ_TESTS_TARGET)
 
-$(SHATRANJ_TESTS_TARGET): $(TESTDIR)/shatranj_test.cpp
-	$(CXX) -O2 -std=c++17 -Wall -Wextra -pedantic -DBOARD_SHATRANJ -I$(SHATRANJDIR) -Ithird_party -o $@ $<
+$(SHATRANJ_TESTS_TARGET): $(SHATRANJ_TEST_OBJECTS)
+	$(CXX) $(CXXFLAGS) $(NATIVE) $(INC) $(DEPFLAGS) -o $@ $^ $(LDFLAGS) $(EXTRA_LDFLAGS)
 
 coverage: tests
 	cd .. && ./fastchess-tests
@@ -248,6 +262,12 @@ tidy: $(SRC_FILES) $(HEADERS)
 $(RANDOM_MOVER): $(TESTDIR)/mock/engine/random_mover.cpp
 	$(CXX) -O3 -std=c++17 $< -o $@
 
+# The shatranj mock includes the shatranj rules header directly, so no
+# -DBOARD_SHATRANJ is needed (and it doubles as an independent check that the
+# header is usable on its own).
+$(SHATRANJ_RANDOM_MOVER): $(TESTDIR)/mock/engine/shatranj_random_mover.cpp
+	$(CXX) -O2 -std=c++17 -Wall -Wextra -pedantic $< -o $@
+
 $(DUMMY_ENGINE): $(TESTDIR)/mock/engine/dummy_engine.cpp
 	$(CXX) $(CXXFLAGS) $< -o $@ $(LDFLAGS) $(EXTRA_LDFLAGS)
 
@@ -261,9 +281,10 @@ $(BUILDDIR)/%.o: %.cc | build_directories
 	$(CXX) $(CXXFLAGS) $(NATIVE) $(INC) $(DEPFLAGS) -c $< -o $@
 
 build_directories:
-	@$(shell mkdir -p $(dir $(OBJECTS)))
+	@$(shell mkdir -p $(dir $(OBJECTS)) $(SHATRANJ_TEST_OBJDIRS))
 
 clean:
-	rm -rf $(BUILDDIR) tmp-shatranj $(TARGET) $(TARGET)-tests $(TARGET)-tests.exe $(TARGET).exe ../fastchess-shatranj ../fastchess-shatranj.exe ../fastchess-shatranj-tests ../fastchess-shatranj-tests.exe ../random_mover $(RANDOM_MOVER) $(DUMMY_ENGINE)
+	rm -rf $(BUILDDIR) tmp-shatranj $(TARGET) $(TARGET)-tests $(TARGET)-tests.exe $(TARGET).exe ../fastchess-shatranj ../fastchess-shatranj.exe ../fastchess-shatranj-tests ../fastchess-shatranj-tests.exe ../random_mover $(RANDOM_MOVER) $(DUMMY_ENGINE) $(SHATRANJ_RANDOM_MOVER)
 
 -include $(DEPENDS)
+-include $(SHATRANJ_TEST_DEPENDS)

@@ -1,7 +1,9 @@
-#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.hpp>
 
 #include <chess.hpp>
+
+#include <game/pgn/pgn_builder.hpp>
+#include <matchmaking/match/match.hpp>
 
 #include <cstdint>
 #include <string>
@@ -52,6 +54,76 @@ Board boardFrom(const std::string& fen) {
     Board board;
     REQUIRE(board.setFen(fen));
     return board;
+}
+
+// SAN of a single move, checked to be legal on the given position first.
+std::string sanOf(const std::string& fen, const std::string& uci_move) {
+    Board board = boardFrom(fen);
+
+    const Move move = uci::uciToMove(board, uci_move);
+    REQUIRE(move != Move::NO_MOVE);
+    REQUIRE(board.isLegal(move));
+
+    return uci::moveToSan(board, move);
+}
+
+// Removes PGN comments and collapses whitespace, so the move text can be
+// compared without the per-move clock comments.
+std::string normalizedMoveText(const std::string& pgn) {
+    std::string out;
+    bool in_comment = false;
+
+    for (const char c : pgn) {
+        if (c == '{') {
+            in_comment = true;
+        } else if (c == '}') {
+            in_comment = false;
+            out += ' ';
+        } else if (!in_comment) {
+            out += c;
+        }
+    }
+
+    std::string collapsed;
+    bool last_was_space = false;
+
+    for (const char c : out) {
+        const bool is_space = c == ' ' || c == '\n' || c == '\t' || c == '\r';
+        if (is_space && last_was_space) continue;
+        collapsed += is_space ? ' ' : c;
+        last_was_space = is_space;
+    }
+
+    return collapsed;
+}
+
+fastchess::MatchData shatranjMatchData(const std::string& fen, const std::vector<std::string>& moves,
+                                       chess::GameResult white_result, const std::string& reason) {
+    fastchess::MatchData match;
+
+    match.players.white.config.name = "white_engine";
+    match.players.white.result      = white_result;
+    match.players.black.config.name = "black_engine";
+    match.players.black.result      = white_result == chess::GameResult::WIN    ? chess::GameResult::LOSE
+                                      : white_result == chess::GameResult::LOSE ? chess::GameResult::WIN
+                                                                                : chess::GameResult::DRAW;
+
+    match.fen         = fen;
+    match.reason      = reason;
+    match.termination = fastchess::MatchTermination::NORMAL;
+
+    for (const auto& move : moves) {
+        match.moves.emplace_back(move, fastchess::Score{fastchess::ScoreType::CP, 0}, 1, 1, 1, 0);
+    }
+
+    return match;
+}
+
+std::string buildPgn(const fastchess::MatchData& match) {
+    fastchess::config::Pgn pgn_config;
+    pgn_config.site = "localhost";
+
+    return fastchess::pgn::PgnBuilder(pgn_config, match, 1).get();
 }
 
 }  // namespace
@@ -313,5 +385,125 @@ TEST_SUITE("Shatranj") {
         auto [repeat_reason, repeat_result] = repeat.isGameOver();
         CHECK(repeat_reason == GameResultReason::THREEFOLD_REPETITION);
         CHECK(repeat_result == GameResult::DRAW);
+    }
+
+    TEST_CASE("san uses the ferz as Q and the alfil as B") {
+        // ferz on d4, only the adjacent diagonals are reachable
+        CHECK(sanOf("7k/8/8/8/3Q4/8/8/K7 w - - 0 1", "d4e5") == "Qe5");
+        CHECK(sanOf("7k/8/8/8/3Q4/8/8/K7 w - - 0 1", "d4c3") == "Qc3");
+
+        // alfil on d4 jumps two squares; d4f6 attacks the black king on h8
+        CHECK(sanOf("7k/8/8/8/3B4/8/8/K7 w - - 0 1", "d4f6") == "Bf6+");
+        CHECK(sanOf("7k/8/8/8/3B4/8/8/K7 w - - 0 1", "d4b6") == "Bb6");
+    }
+
+    TEST_CASE("san captures") {
+        // pawn captures diagonally forward, one square
+        CHECK(sanOf("7k/8/8/3p4/4P3/8/8/K7 w - - 0 1", "e4d5") == "exd5");
+        // ferz captures without disambiguation
+        CHECK(sanOf("7k/8/8/4p3/3Q4/8/8/K7 w - - 0 1", "d4e5") == "Qxe5");
+    }
+
+    TEST_CASE("san disambiguation by file and by rank") {
+        // two rooks reach d1, the files distinguish them
+        CHECK(sanOf("7k/8/8/8/K7/8/8/R6R w - - 0 1", "a1d1") == "Rad1");
+        CHECK(sanOf("7k/8/8/8/K7/8/8/R6R w - - 0 1", "h1d1") == "Rhd1");
+
+        // two knights on the same file reach c3, the ranks distinguish them
+        CHECK(sanOf("7k/8/8/1N6/8/8/8/1N5K w - - 0 1", "b1c3") == "N1c3");
+        CHECK(sanOf("7k/8/8/1N6/8/8/8/1N5K w - - 0 1", "b5c3") == "N5c3");
+
+        // a unique move needs no disambiguation
+        CHECK(sanOf("7k/8/8/1N6/8/8/8/1N5K w - - 0 1", "b1d2") == "Nd2");
+    }
+
+    TEST_CASE("san promotion and check suffixes") {
+        // the promoted piece is a ferz, written Q; the new ferz on e8 checks d7
+        CHECK(sanOf("8/3kP3/8/8/8/8/8/K7 w - - 0 1", "e7e8q") == "e8=Q+");
+
+        // rook mate in the corner
+        CHECK(sanOf("7k/8/6K1/8/8/8/8/R7 w - - 0 1", "a1a8") == "Ra8#");
+
+        // check but not mate keeps the + suffix
+        CHECK(sanOf("7k/8/8/8/K7/8/8/R6R w - - 0 1", "h1h2") == "Rh2+");
+    }
+
+    TEST_CASE("pgn from the start position") {
+        const auto match =
+            shatranjMatchData(chess::constants::STARTPOS, {"e2e3", "e7e6", "g1f3", "g8f6", "f3g1", "f6g8"},
+                              chess::GameResult::WIN, "black_engine is left with a bare king");
+
+        const auto pgn = buildPgn(match);
+
+        CHECK(pgn.find("[Variant \"Shatranj\"]") != std::string::npos);
+        // chess opening classification must not show up in a shatranj game
+        CHECK(pgn.find("[ECO") == std::string::npos);
+        CHECK(pgn.find("[Opening") == std::string::npos);
+        // startpos does not need SetUp/FEN
+        CHECK(pgn.find("[SetUp") == std::string::npos);
+        CHECK(pgn.find("[FEN") == std::string::npos);
+        CHECK(pgn.find("[Result \"1-0\"]") != std::string::npos);
+
+        const auto text = normalizedMoveText(pgn);
+        CHECK(text.find("1. e3 e6 2. Nf3 Nf6 3. Ng1 Ng8 1-0") != std::string::npos);
+    }
+
+    TEST_CASE("pgn from a fen position keeps setup headers and move numbers") {
+        // black to move in the 42nd move
+        const auto match = shatranjMatchData("rnbkqbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBKQBNR b - - 0 42", {"e7e6", "e2e3"},
+                                             chess::GameResult::DRAW, "Draw by bare kings (K vs K)");
+
+        const auto pgn = buildPgn(match);
+
+        CHECK(pgn.find("[Variant \"Shatranj\"]") != std::string::npos);
+        CHECK(pgn.find("[SetUp \"1\"]") != std::string::npos);
+        CHECK(pgn.find("[FEN \"rnbkqbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBKQBNR b - - 0 42\"]") != std::string::npos);
+        CHECK(pgn.find("[Result \"1/2-1/2\"]") != std::string::npos);
+        CHECK(pgn.find("[ECO") == std::string::npos);
+
+        const auto text = normalizedMoveText(pgn);
+        CHECK(text.find("42... e6 43. e3 1/2-1/2") != std::string::npos);
+    }
+
+    TEST_CASE("pgn writes a shatranj promotion as san") {
+        const auto match = shatranjMatchData("8/3kP3/8/8/8/8/8/K7 w - - 0 1", {"e7e8q"}, chess::GameResult::WIN,
+                                             "black_engine is left with a bare king");
+
+        const auto pgn  = buildPgn(match);
+        const auto text = normalizedMoveText(pgn);
+
+        CHECK(text.find("1. e8=Q+ 1-0") != std::string::npos);
+    }
+
+    TEST_CASE("termination strings are exact and openbench safe") {
+        using fastchess::Match;
+
+        CHECK(Match::convertChessReason("White", GameResultReason::CHECKMATE) == "White mates");
+        // stalemate is a loss for the stalemated side in shatranj
+        CHECK(Match::convertChessReason("White", GameResultReason::STALEMATE) == "White wins by stalemate");
+        // the colour argument of a bare king is the side that was bared
+        CHECK(Match::convertChessReason("Black", GameResultReason::BARE_KING) == "Black is left with a bare king");
+        CHECK(Match::convertChessReason("White", GameResultReason::SEVENTY_MOVE_RULE) == "Draw by 140-ply rule");
+        CHECK(Match::convertChessReason("White", GameResultReason::INSUFFICIENT_MATERIAL) ==
+              "Draw by bare kings (K vs K)");
+        CHECK(Match::convertChessReason("White", GameResultReason::THREEFOLD_REPETITION) ==
+              "Draw by 3-fold repetition");
+
+        // OpenBench splits the "Finished game" line on ':' and classifies by
+        // the "illegal"/"time" substrings, so a normal termination must not
+        // contain either.
+        const std::vector<GameResultReason> reasons = {GameResultReason::CHECKMATE,
+                                                       GameResultReason::STALEMATE,
+                                                       GameResultReason::BARE_KING,
+                                                       GameResultReason::SEVENTY_MOVE_RULE,
+                                                       GameResultReason::INSUFFICIENT_MATERIAL,
+                                                       GameResultReason::THREEFOLD_REPETITION};
+
+        for (const auto reason : reasons) {
+            const std::string text = Match::convertChessReason("White", reason);
+            CHECK(text.find(':') == std::string::npos);
+            CHECK(text.find("illegal") == std::string::npos);
+            CHECK(text.find("time") == std::string::npos);
+        }
     }
 }
