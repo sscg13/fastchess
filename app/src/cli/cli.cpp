@@ -665,6 +665,12 @@ void parseRepeat(const std::vector<std::string>& params, ArgumentData& argument_
 
 void parseVariant(std::string_view value, ArgumentData& argument_data) {
     std::string val(value);
+#ifdef BOARD_SHATRANJ
+    if (val == "shatranj") {
+        argument_data.tournament_config.variant = VariantType::SHATRANJ;
+        return;
+    }
+#endif
     if (val == "fischerandom") argument_data.tournament_config.variant = VariantType::FRC;
     if (val != "fischerandom" && val != "standard") throw fastchess_exception("Unknown variant.");
 }

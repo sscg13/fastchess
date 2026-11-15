@@ -7,6 +7,7 @@ BINARY_PATH	  	 := .
 # Source, Includes
 SRCDIR           := src
 THIRDPARTYDIR    := third_party
+SHATRANJDIR      := shatranj/include
 TESTDIR          := tests
 BUILDDIR         := tmp
 INCDIR           := src
@@ -93,6 +94,15 @@ ifeq ($(MAKECMDGOALS), coverage)
 	SRC_FILES := $(filter-out src/main.cpp, $(SRC_FILES)) $(SRC_FILES_TEST)
 	TARGET    := $(TARGET)-tests
 	NATIVE    := 
+endif
+
+# Shatranj build: the same sources, but with the forked rules header first on
+# the include path and a separate object directory.
+ifneq (,$(filter shatranj shatranj-tests,$(MAKECMDGOALS)))
+	CXXFLAGS += -DBOARD_SHATRANJ
+	INC      := -I$(SHATRANJDIR) -I$(INCDIR) -Ithird_party -Ithird_party/fmt/include
+	BUILDDIR := tmp-shatranj
+	TARGET   := fastchess-shatranj
 endif
 
 ifeq ($(scan), yes)
@@ -209,9 +219,19 @@ OBJECTS   := $(patsubst %.cpp,$(BUILDDIR)/%.o,$(filter %.cpp,$(SRC_FILES))) \
 DEPENDS   := $(patsubst %.cpp,$(BUILDDIR)/%.d,$(filter %.cpp,$(SRC_FILES))) \
              $(patsubst %.cc,$(BUILDDIR)/%.d,$(filter %.cc,$(SRC_FILES)))
 
-.PHONY: clean all tests FORCE coverage
+.PHONY: clean all tests shatranj shatranj-tests FORCE coverage
 
 all: $(TARGET)
+
+shatranj: $(TARGET)
+
+SHATRANJ_TESTS_TARGET := $(BINARY_PATH)/fastchess-shatranj-tests$(SUFFIX)
+
+shatranj-tests: $(SHATRANJ_TESTS_TARGET)
+	$(SHATRANJ_TESTS_TARGET)
+
+$(SHATRANJ_TESTS_TARGET): $(TESTDIR)/shatranj_test.cpp
+	$(CXX) -O2 -std=c++17 -Wall -Wextra -pedantic -DBOARD_SHATRANJ -I$(SHATRANJDIR) -Ithird_party -o $@ $<
 
 coverage: tests
 	cd .. && ./fastchess-tests
@@ -244,6 +264,6 @@ build_directories:
 	@$(shell mkdir -p $(dir $(OBJECTS)))
 
 clean:
-	rm -rf $(BUILDDIR) $(TARGET) $(TARGET)-tests $(TARGET)-tests.exe $(TARGET).exe ../random_mover $(RANDOM_MOVER) $(DUMMY_ENGINE)
+	rm -rf $(BUILDDIR) tmp-shatranj $(TARGET) $(TARGET)-tests $(TARGET)-tests.exe $(TARGET).exe ../fastchess-shatranj ../fastchess-shatranj.exe ../fastchess-shatranj-tests ../fastchess-shatranj-tests.exe ../random_mover $(RANDOM_MOVER) $(DUMMY_ENGINE)
 
 -include $(DEPENDS)

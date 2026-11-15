@@ -168,6 +168,14 @@ std::optional<PvCheckResult> checkParsedPvLine(Board board, const engine::UciInf
             if (gameoverResult.first == GameResultReason::FIFTY_MOVE_RULE) {
                 return PvCheckResult{PvWarning::ContinuesAfterFiftyMoveRule, move};
             }
+#ifdef BOARD_SHATRANJ
+            if (gameoverResult.first == GameResultReason::SEVENTY_MOVE_RULE) {
+                return PvCheckResult{PvWarning::ContinuesAfterFiftyMoveRule, move};
+            }
+            if (gameoverResult.first == GameResultReason::BARE_KING) {
+                return PvCheckResult{PvWarning::ContinuesAfterCheckmate, move};
+            }
+#endif
             if (gameoverResult.first == GameResultReason::CHECKMATE) {
                 return PvCheckResult{PvWarning::ContinuesAfterCheckmate, move};
             }
@@ -916,6 +924,20 @@ bool Match::adjudicate(Player& us, Player& them) noexcept {
 }
 
 std::string Match::convertChessReason(const std::string& color, GameResultReason reason) noexcept {
+#ifdef BOARD_SHATRANJ
+    if (reason == GameResultReason::STALEMATE) {
+        return fmt::format(Match::STALEMATE_LOSS_MSG, color);
+    }
+
+    if (reason == GameResultReason::BARE_KING) {
+        return fmt::format(Match::BARE_KING_MSG, color);
+    }
+
+    if (reason == GameResultReason::SEVENTY_MOVE_RULE) {
+        return Match::SEVENTY_MSG;
+    }
+#endif
+
     if (reason == GameResultReason::CHECKMATE) {
         return fmt::format(Match::CHECKMATE_MSG, color);
     }

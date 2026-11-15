@@ -248,6 +248,11 @@ class Match {
     inline static constexpr char FIFTY_MSG[]                = "Draw by fifty moves rule";
     inline static constexpr char STALEMATE_MSG[]            = "Draw by stalemate";
     inline static constexpr char CHECKMATE_MSG[]            = "{} mates";
+#ifdef BOARD_SHATRANJ
+    inline static constexpr char SEVENTY_MSG[]       = "Draw by seventy moves rule";
+    inline static constexpr char STALEMATE_LOSS_MSG[] = "{} wins by stalemate";
+    inline static constexpr char BARE_KING_MSG[]     = "{} wins by bare king";
+#endif
     inline static constexpr char TIMEOUT_MSG[]              = "{} loses on time ({}ms overrun)";
     inline static constexpr char DISCONNECT_MSG[]           = "{} disconnects";
     inline static constexpr char STALL_MSG[]                = "{}'s connection stalls";
