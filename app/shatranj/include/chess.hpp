@@ -2772,7 +2772,9 @@ class Board {
     /**
      * @brief Checks if the game is over, using the shatranj rules:
      * checkmate and stalemate are losses for the side to move, a bare king
-     * loses once it has had its reply, K vs K and the 140-ply rule are draws.
+     * loses immediately unless it can legally counter-bare on its reply (and
+     * loses after its reply if it fails to do so), K vs K and the 140-ply rule
+     * are draws.
      * @return
      */
     [[nodiscard]] std::pair<GameResultReason, GameResult> isGameOver() const noexcept {
@@ -2786,12 +2788,24 @@ class Board {
             return {GameResultReason::STALEMATE, GameResult::LOSE};
         }
 
-        // Bare king: the side that is not to move has already made its reply, so
-        // if it has only a king left it has lost. When the bare side is the one
-        // to move it first gets that reply; capturing the opponent's last piece
-        // leaves K vs K, which the check above scores as a draw.
+        // Bare king:
+        // 1. The side not to move is bare (it already had its reply and failed
+        //    to counter-bare), so it has lost.
         if (them(stm_) == pieces(PieceType::KING, ~stm_)) {
             return {GameResultReason::BARE_KING, GameResult::WIN};
+        }
+
+        // 2. The side to move is bare: it loses immediately unless it can
+        //    legally capture the opponent's sole remaining non-king piece on
+        //    this turn (counter-baring into K vs K draw).
+        if (us(stm_) == pieces(PieceType::KING, stm_)) {
+            const Bitboard enemy_non_kings = them(stm_) ^ pieces(PieceType::KING, ~stm_);
+            const bool can_counter_bare    = enemy_non_kings.count() == 1 &&
+                                             bool(attacks::king(kingSq(stm_)) & enemy_non_kings) &&
+                                             !bool(attacks::king(kingSq(~stm_)) & enemy_non_kings);
+            if (!can_counter_bare) {
+                return {GameResultReason::BARE_KING, GameResult::LOSE};
+            }
         }
 
         return {GameResultReason::NONE, GameResult::NONE};

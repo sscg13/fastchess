@@ -222,8 +222,22 @@ void parseEngineKeyValues(EngineConfiguration& engineConfig, const std::string& 
         const std::string strippedKey = key.substr(pos + 1);
         engineConfig.options.emplace_back(strippedKey, value);
     } else if (key == "proto") {
-        if (value != "uci") {
+        if (value == "uci") {
+            engineConfig.proto = ProtocolType::UCI;
+        } else if (value == "xboard" || value == "cecp") {
+            engineConfig.proto = ProtocolType::XBOARD;
+        } else {
             throw fastchess_exception("Unsupported protocol.");
+        }
+    } else if (key == "50move_to_70" || key == "xboard_50move_to_70") {
+        if (value == "on" || value == "true" || value == "1") {
+            engineConfig.xboard_50move_to_70 = "on";
+        } else if (value == "off" || value == "false" || value == "0") {
+            engineConfig.xboard_50move_to_70 = "off";
+        } else if (value == "auto") {
+            engineConfig.xboard_50move_to_70 = "auto";
+        } else {
+            throw fastchess_exception::format("Invalid parameter for {} (must be auto, on, or off): {}", key, value);
         }
     } else
         OptionsParser::throwMissing("engine", key, value);

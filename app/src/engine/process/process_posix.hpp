@@ -74,7 +74,7 @@ class Stream {
         line_buffer_.reserve(300);
     }
 
-    Result readLine(std::vector<Line>& lines, std::string_view searchword,
+    Result readLine(std::vector<Line>& lines, const IProcess::StopPredicate& predicate,
                     const IProcess::LineCallback* callback = nullptr) {
         const ssize_t bytes_read = read(fd_, buffer_.data(), buffer_.size());
 
@@ -98,6 +98,9 @@ class Stream {
             }
 
             line_buffer_.append(data.substr(start, nl - start));
+            if (!line_buffer_.empty() && line_buffer_.back() == '\r') {
+                line_buffer_.pop_back();
+            }
 
             if (!line_buffer_.empty()) {
                 const auto ts = Logger::should_log_ ? time::datetime_precise() : "";
@@ -110,7 +113,7 @@ class Stream {
 
                 if (callback && *callback) (*callback)(line_buffer_);
 
-                if (!searchword.empty() && line_buffer_.rfind(searchword, 0) == 0) {
+                if (predicate && predicate(line_buffer_)) {
                     line_buffer_.clear();
                     return Result::OK();
                 }
@@ -260,10 +263,18 @@ class Process : public IProcess {
         sg_err_.setup();
     }
 
-    // Read stdout until the line matches searchword or timeout is reached
-    // 0 means no timeout clears the lines vector
     Result readOutput(std::vector<Line>& lines, std::string_view searchword,
                       std::chrono::milliseconds threshold) override {
+        return readOutputUntil(
+            lines,
+            [searchword](std::string_view line) {
+                return !searchword.empty() && line.rfind(searchword, 0) == 0;
+            },
+            threshold);
+    }
+
+    Result readOutputUntil(std::vector<Line>& lines, const StopPredicate& predicate,
+                           std::chrono::milliseconds threshold) override {
         assert(is_initalized_);
         lines.clear();
 
@@ -284,13 +295,22 @@ class Process : public IProcess {
             fds[*STDERR_IDX] = create_pollfd(err_pipe_.read_end(), POLLIN | POLLERR | POLLHUP);
         }
 
-        // Continue reading output lines until the line
-        // matches the specified searchword or a timeout occurs
+        const auto start_time = std::chrono::steady_clock::now();
+
         while (true) {
-            // We prefer to use poll instead of select because
-            // poll is more efficient and select has a filedescriptor limit of 1024
-            // which can be a problem when running with a high concurrency
-            const int ready = poll(fds.data(), static_cast<nfds_t>(fds_count), poll_timeout_ms);
+            int remaining_ms = poll_timeout_ms;
+            if (poll_timeout_ms > 0) {
+                const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::steady_clock::now() - start_time)
+                                         .count();
+                if (elapsed >= poll_timeout_ms) {
+                    flush_partials_on_timeout(lines);
+                    return Result{Status::TIMEOUT, "timeout"};
+                }
+                remaining_ms = static_cast<int>(poll_timeout_ms - elapsed);
+            }
+
+            const int ready = poll(fds.data(), static_cast<nfds_t>(fds_count), remaining_ms);
 
             if (ready == -1) return Result::Error("poll failed");
             if (ready == 0) {
@@ -310,14 +330,14 @@ class Process : public IProcess {
             auto& out_fd = fds[STDOUT_IDX];
             if (out_fd.revents & (POLLIN | POLLHUP | POLLERR)) {
                 if (out_fd.revents & (POLLHUP | POLLERR)) return Result::Error("Engine crashed (stdout)");
-                if (auto r = sg_out_.readLine(lines, searchword, &line_callback_); r.code != Status::NONE) return r;
+                if (auto r = sg_out_.readLine(lines, predicate, &line_callback_); r.code != Status::NONE) return r;
             }
 
             // 3. Check Stderr
             if (STDERR_IDX) {
                 auto& err_fd = fds[*STDERR_IDX];
                 if (err_fd.revents & POLLIN) {
-                    if (auto r = sg_err_.readLine(lines, ""); r.code != Status::NONE) return r;
+                    if (auto r = sg_err_.readLine(lines, {}); r.code != Status::NONE) return r;
                 }
                 if (err_fd.revents & (POLLHUP | POLLERR)) return Result::Error("Engine crashed (stderr)");
             }

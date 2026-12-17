@@ -12,6 +12,7 @@ enum class VariantType {
     SHATRANJ,
 #endif
 };
+enum class ProtocolType { UCI, XBOARD };
 enum class TournamentType { ROUNDROBIN, GAUNTLET };
 enum class OutputType { FASTCHESS, CUTECHESS, NONE };
 

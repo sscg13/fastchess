@@ -66,6 +66,10 @@ UciEngine::UciEngine(const EngineConfiguration& config, bool realtime_logging) :
 }
 
 process::Result UciEngine::isready(std::optional<std::chrono::milliseconds> threshold) {
+    if (isXboard()) {
+        return isreadyXboard(threshold);
+    }
+
     const auto is_alive = process_.alive();
     if (!is_alive) return is_alive;
 
@@ -99,7 +103,12 @@ process::Result UciEngine::isready(std::optional<std::chrono::milliseconds> thre
     return res;
 }
 
-bool UciEngine::position(const std::vector<std::string_view>& moves, const std::string& fen) {
+bool UciEngine::position(const std::vector<std::string_view>& moves, const std::string& fen,
+                         const chess::Board* current_board) {
+    if (isXboard()) {
+        return positionXboard(moves, fen, current_board);
+    }
+
     std::string command;
 
     if (fen == "startpos") {
@@ -120,6 +129,10 @@ bool UciEngine::position(const std::vector<std::string_view>& moves, const std::
 }
 
 bool UciEngine::go(const TimeControl& our_tc, const TimeControl& enemy_tc, chess::Color stm) {
+    if (isXboard()) {
+        return goXboard(our_tc, enemy_tc, stm);
+    }
+
     std::string input = "go";
 
     if (config_.limit.nodes) {
@@ -259,6 +272,11 @@ void UciEngine::loadConfig(const EngineConfiguration& config) { config_ = config
 void UciEngine::quit() {
     if (!initialized_) return;
 
+    if (isXboard()) {
+        quitXboard();
+        return;
+    }
+
     if (!writeEngine("stop")) {
         LOG_WARN_THREAD("Failed to send stop to engine {}", config_.name);
     }
@@ -326,6 +344,10 @@ tl::expected<bool, std::string> UciEngine::start(const std::optional<std::vector
 
     initialized_ = true;
 
+    if (isXboard()) {
+        return startXboard();
+    }
+
     // Wait for the engine to start
     if (!uci()) {
         return tl::make_unexpected("Couldn't write uci to engine");
@@ -339,6 +361,10 @@ tl::expected<bool, std::string> UciEngine::start(const std::optional<std::vector
 }
 
 bool UciEngine::refreshUci() {
+    if (isXboard()) {
+        return refreshXboard();
+    }
+
     LOG_TRACE_THREAD("Refreshing engine {}", config_.name);
 
     // Reorder to send Threads option first, to help multi-threaded configurations
@@ -386,7 +412,38 @@ void UciEngine::writeLog() const {
     }
 }
 
+process::Result UciEngine::waitMove(std::optional<ms> threshold) {
+    if (isXboard()) {
+        return waitMoveXboard(threshold);
+    }
+    return readEngineLowLat("bestmove", threshold);
+}
+
+void UciEngine::stopSearch(bool wait_for_move) {
+    if (isXboard()) {
+        writeEngine("?");
+        writeEngine("force");
+        xboard_engine_playing_ = false;
+        return;
+    }
+
+    writeEngine("stop");
+    if (wait_for_move) {
+        readEngine("bestmove", std::chrono::milliseconds(10000));
+    }
+}
+
+void UciEngine::notifyMoveAccepted() {
+    if (isXboard()) {
+        ++xboard_sent_moves_;
+    }
+}
+
 std::string UciEngine::lastInfoLine() const {
+    if (isXboard()) {
+        return lastInfoLineXboard();
+    }
+
     std::string fallback;
 
     // iterate backwards over the output and save the info line
@@ -418,6 +475,11 @@ std::string UciEngine::lastInfoLine() const {
 }
 
 std::vector<const std::string*> UciEngine::getInfoLines() const {
+    if (isXboard()) {
+        // XBoard PVs may be in SAN or engine-specific notation; skip UCI PV verification.
+        return {};
+    }
+
     std::vector<const std::string*> info_lines;
     for (const auto& it : getStdoutLines()) {
         const std::string& line = it->line;
@@ -434,6 +496,10 @@ bool UciEngine::writeEngine(const std::string& input) {
 }
 
 std::optional<std::string> UciEngine::bestmove(bool warn_on_error) const {
+    if (isXboard()) {
+        return bestmoveXboard(warn_on_error);
+    }
+
     const auto warn = [&](std::string_view reason, std::string_view last_line = {}) {
         if (!warn_on_error) {
             return;
@@ -472,6 +538,12 @@ std::optional<std::string> UciEngine::bestmove(bool warn_on_error) const {
 }
 
 std::chrono::milliseconds UciEngine::lastTime() const {
+    if (isXboard()) {
+        const auto info = lastInfoLineXboard();
+        if (info.empty()) return std::chrono::milliseconds(0);
+        return std::chrono::milliseconds(parseInfo(info).time.value_or(0));
+    }
+
     const auto lines = getStdoutLines();
 
     for (auto it = lines.rbegin(); it != lines.rend(); ++it) {

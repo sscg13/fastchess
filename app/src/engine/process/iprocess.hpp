@@ -45,7 +45,8 @@ class IProcess {
     IProcess& operator=(const IProcess&) = delete;
     IProcess& operator=(IProcess&&)      = delete;
 
-    using LineCallback = std::function<void(const std::string&)>;
+    using LineCallback  = std::function<void(const std::string&)>;
+    using StopPredicate = std::function<bool(std::string_view)>;
 
     void setRealtimeLogging(bool realtime_logging) noexcept { realtime_logging_ = realtime_logging; }
 
@@ -67,6 +68,10 @@ class IProcess {
     // 0 threshold means no timeout
     virtual Result readOutput(std::vector<Line>& lines, std::string_view last_word,
                               std::chrono::milliseconds threshold) = 0;
+
+    // Read stdout until predicate returns true for a complete line or timeout is reached
+    virtual Result readOutputUntil(std::vector<Line>& lines, const StopPredicate& predicate,
+                                   std::chrono::milliseconds threshold) = 0;
 
     // Write input to the engine's stdin
     virtual Result writeInput(const std::string& input) noexcept = 0;

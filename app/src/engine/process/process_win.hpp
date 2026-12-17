@@ -144,11 +144,15 @@ class Process : public IProcess {
         if (exitCode == STILL_ACTIVE) {
             LOG_TRACE_THREAD("Force terminating process with pid: {}", pi_.hProcess);
             TerminateProcess(pi_.hProcess, 1);
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            WaitForSingleObject(pi_.hProcess, 1000);
             GetExitCodeProcess(pi_.hProcess, &exitCode);
         } else {
             LOG_TRACE_THREAD("Process with pid: {} terminated with status: {}", pi_.hProcess, exitCode);
         }
+
+        if (pi_.hProcess) CloseHandle(pi_.hProcess);
+        if (pi_.hThread) CloseHandle(pi_.hThread);
+        pi_ = PROCESS_INFORMATION{};
 
         is_initialized_ = false;
     }
@@ -159,6 +163,16 @@ class Process : public IProcess {
     // 0 means no timeout
     Result readOutput(std::vector<Line>& lines, std::string_view last_word,
                       std::chrono::milliseconds threshold) override {
+        return readOutputUntil(
+            lines,
+            [last_word](std::string_view line) {
+                return !last_word.empty() && line.rfind(last_word, 0) == 0;
+            },
+            threshold);
+    }
+
+    Result readOutputUntil(std::vector<Line>& lines, const StopPredicate& predicate,
+                           std::chrono::milliseconds threshold) override {
         assert(is_initialized_);
 
         lines.clear();
@@ -174,13 +188,16 @@ class Process : public IProcess {
             auto currentTime = std::chrono::steady_clock::now();
             auto elapsedMs   = std::chrono::duration_cast<std::chrono::milliseconds>(currentTime - startTime).count();
 
-            if (elapsedMs >= timeout) {
+            if (timeout != INFINITE && elapsedMs >= timeout) {
                 return Result{Status::TIMEOUT, "timeout"};
             }
 
             if (atomic::stop) {
                 return Result::Error("stop requested");
             }
+
+            const DWORD remaining =
+                timeout == INFINITE ? INFINITE : static_cast<DWORD>(timeout - static_cast<DWORD>(elapsedMs));
 
             DWORD bytesRead;
             OVERLAPPED overlapped = {};
@@ -204,7 +221,7 @@ class Process : public IProcess {
                 }
 
                 HANDLE wait_handles[] = {overlapped.hEvent, pi_.hProcess};
-                DWORD waitResult      = WaitForMultipleObjects(2, wait_handles, FALSE, timeout);
+                DWORD waitResult      = WaitForMultipleObjects(2, wait_handles, FALSE, remaining);
                 if (waitResult == WAIT_TIMEOUT) {
                     CancelIo(hChildStdoutRead);
                     CloseHandle(overlapped.hEvent);
@@ -250,7 +267,7 @@ class Process : public IProcess {
                 continue;
             }
 
-            if (readBytes(buffer, bytesRead, lines, last_word)) {
+            if (readBytes(buffer, bytesRead, lines, predicate)) {
                 return Result::OK();
             }
         }
@@ -271,7 +288,7 @@ class Process : public IProcess {
 
    private:
     [[nodiscard]] bool readBytes(const std::array<char, buffer_size>& buffer, DWORD bytes_read,
-                                 std::vector<Line>& lines, std::string_view searchword) {
+                                 std::vector<Line>& lines, const StopPredicate& predicate) {
         assert(bytes_read <= buffer.size());
 
         std::string_view data(buffer.data(), static_cast<size_t>(bytes_read));
@@ -293,7 +310,7 @@ class Process : public IProcess {
             if (!current_line_.empty()) {
                 addLine(lines);
 
-                if (!searchword.empty() && current_line_.rfind(searchword, 0) == 0) {
+                if (predicate && predicate(current_line_)) {
                     current_line_.clear();
                     return true;
                 }

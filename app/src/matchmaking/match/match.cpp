@@ -480,7 +480,15 @@ bool Match::playMove(Player& us, Player& them) {
 
     if (gameover.first != GameResultReason::NONE) {
         data_.termination = MatchTermination::NORMAL;
-        data_.reason      = convertChessReason((~board_.sideToMove()).longStr(), gameover.first);
+#ifdef BOARD_SHATRANJ
+        const Color reason_color =
+            (gameover.first == GameResultReason::BARE_KING && gameover.second == GameResult::LOSE)
+                ? board_.sideToMove()
+                : ~board_.sideToMove();
+        data_.reason = convertChessReason(reason_color.longStr(), gameover.first);
+#else
+        data_.reason = convertChessReason((~board_.sideToMove()).longStr(), gameover.first);
+#endif
         return false;
     }
 
@@ -497,8 +505,8 @@ bool Match::playMove(Player& us, Player& them) {
     // make sure the engine is not in an invalid state
     if (!validConnection(us, them)) return false;
 
-    // write new uci position
-    if (!us.engine.position(data_.getMoves(), start_position_)) {
+    // write new position
+    if (!us.engine.position(data_.getMoves(), start_position_, &board_)) {
         setEngineCrashStatus(us, them);
         return false;
     }
@@ -535,7 +543,7 @@ bool Match::playMove(Player& us, Player& them) {
             }
         } reset{us.engine, thinking_events};
 
-        return us.engine.readEngineLowLat("bestmove", us.getTimeoutThreshold());
+        return us.engine.waitMove(us.getTimeoutThreshold());
     }();
     const auto t1 = clock::now();
 
@@ -574,17 +582,81 @@ bool Match::playMove(Player& us, Player& them) {
     }
 
     const auto best_move = us.engine.bestmove(status.code == engine::process::Status::OK);
-    const auto move      = best_move && uci::isUciMove(*best_move) ? uci::uciToMove(board_, *best_move) : Move::NO_MOVE;
-    const auto legal     = isLegal(move);
+    Move move            = Move::NO_MOVE;
+    std::optional<std::string> recorded_move = best_move;
+    if (best_move) {
+        if (uci::isUciMove(*best_move)) {
+            move = uci::uciToMove(board_, *best_move);
+        } else if (us.engine.isXboard()) {
+            move = uci::parseSan(board_, *best_move);
+            if (move != Move::NO_MOVE) {
+                recorded_move = uci::moveToUci(move);
+            }
+        }
+    }
+    const auto legal = isLegal(move);
 
     const auto timeout    = us.hasTimeControl() ? !us.getTimeControl().updateTime(elapsed_ms) : false;
     const auto timeleft   = us.hasTimeControl() ? us.getTimeControl().getTimeLeft() : 0;
     const auto overrun_ms = timeleft < 0 ? -timeleft : 0;
 
-    if (best_move) {
-        addMoveData(us, *best_move, elapsed_ms, latency, timeleft, legal);
+    if (recorded_move) {
+        addMoveData(us, *recorded_move, elapsed_ms, latency, timeleft, legal);
 
         if (events::EventWriter::enabled()) emitMoveEvent(us, them, us_color, move, legal && !timeout);
+    }
+
+    // XBoard engine explicitly resigned
+    if (!best_move && us.engine.engineResigned()) {
+        us.setLost();
+        them.setWon();
+        data_.termination = MatchTermination::NORMAL;
+        data_.reason      = fmt::format("{} resigns", board_.sideToMove().longStr());
+        return false;
+    }
+
+    // Legacy XBoard engines may emit a result line instead of a move:
+    //  - 70-move rule (140 half-moves in Shatranj; 50-move / 100 half-moves otherwise) or repetition draw
+    //  - self-loss concession like Sjaak II's "0-1 {Bare king}" when White is bared without counter-baring
+    if (!best_move && us.engine.xboardResultClaim().has_value()) {
+        const auto& claim  = *us.engine.xboardResultClaim();
+        const auto& reason = us.engine.xboardClaimReason();
+        if (claim == "1/2-1/2") {
+#ifdef BOARD_SHATRANJ
+            const bool valid_move_rule = board_.halfMoveClock() >= 140;
+            const bool valid_rep       = board_.isRepetition();
+            if (valid_move_rule || valid_rep) {
+                us.setDraw();
+                them.setDraw();
+                data_.termination = MatchTermination::NORMAL;
+                data_.reason      = valid_move_rule ? "Draw by 70-move rule" : "Draw by 3-fold repetition";
+                return false;
+            }
+#else
+            const bool valid_move_rule = board_.halfMoveClock() >= 100;
+            const bool valid_rep       = board_.isRepetition();
+            if (valid_move_rule || valid_rep) {
+                us.setDraw();
+                them.setDraw();
+                data_.termination = MatchTermination::NORMAL;
+                data_.reason      = valid_move_rule ? "Draw by 50-move rule" : "Draw by 3-fold repetition";
+                return false;
+            }
+#endif
+        } else if ((claim == "0-1" && us_color == Color::WHITE) || (claim == "1-0" && us_color == Color::BLACK)) {
+            us.setLost();
+            them.setWon();
+            data_.termination = MatchTermination::NORMAL;
+            std::string lower_reason = reason;
+            std::transform(lower_reason.begin(), lower_reason.end(), lower_reason.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (lower_reason.find("bare") != std::string::npos) {
+                data_.reason = fmt::format("{} is left with a bare king", us_color.longStr());
+            } else {
+                data_.reason = fmt::format("{} resigns", us_color.longStr());
+            }
+            return false;
+        }
     }
 
     // there are two reasons why best_move could be empty
@@ -605,6 +677,17 @@ bool Match::playMove(Player& us, Player& them) {
 
     // illegal move
     if (!legal) {
+#ifdef BOARD_SHATRANJ
+        // UCI engines that concede with "bestmove 0000" when bare-kinged
+        if (best_move && *best_move == "0000" &&
+            board_.us(us_color) == board_.pieces(PieceType::KING, us_color)) {
+            us.setLost();
+            them.setWon();
+            data_.termination = MatchTermination::NORMAL;
+            data_.reason      = fmt::format(Match::BARE_KING_MSG, us_color.longStr());
+            return false;
+        }
+#endif
         setEngineIllegalMoveStatus(us, them, best_move);
         return false;
     }
@@ -615,6 +698,7 @@ bool Match::playMove(Player& us, Player& them) {
     }
 
     board_.makeMove<true>(move);
+    us.engine.notifyMoveAccepted();
 
     // CuteChess uses plycount/2 for its movenumber, which is wrong for epd books as it doesnt take
     // into account the fullmove counter of the starting FEN, leading to different behavior between
@@ -791,12 +875,7 @@ void Match::setEngineTimeoutStatus(Player& loser, Player& winner, const std::opt
 
     if (!engine_started) return;
 
-    loser.engine.writeEngine("stop");
-
-    if (!best_move) {
-        // wait 10 seconds for the bestmove to appear
-        loser.engine.readEngine("bestmove", 1000ms * 10);
-    }
+    loser.engine.stopSearch(!best_move);
 }
 
 void Match::setEngineIllegalMoveStatus(Player& loser, Player& winner, const std::optional<std::string>& best_move) {

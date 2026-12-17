@@ -33,6 +33,7 @@ SRC_FILES        := \
 	$(SRCDIR)/core/printing/printing.cpp \
 	$(SRCDIR)/core/time/time.cpp \
 	$(SRCDIR)/engine/uci_engine.cpp \
+	$(SRCDIR)/engine/xboard_engine.cpp \
 	$(SRCDIR)/game/book/epd_reader.cpp \
 	$(SRCDIR)/game/book/opening_book.cpp \
 	$(SRCDIR)/game/book/pgn_reader.cpp \
@@ -225,13 +226,15 @@ OBJECTS   := $(patsubst %.cpp,$(BUILDDIR)/%.o,$(filter %.cpp,$(SRC_FILES))) \
 DEPENDS   := $(patsubst %.cpp,$(BUILDDIR)/%.d,$(filter %.cpp,$(SRC_FILES))) \
              $(patsubst %.cc,$(BUILDDIR)/%.d,$(filter %.cc,$(SRC_FILES)))
 
-.PHONY: clean all tests fastshatranj fastshatranj-tests FORCE coverage
+.PHONY: clean all tests fastshatranj-tests FORCE coverage
 
 all: $(TARGET)
 
+ifneq ($(TARGET),./fastshatranj)
 fastshatranj: $(TARGET)
+endif
 
-SHATRANJ_TESTS_TARGET := $(BINARY_PATH)/fastshatranj-tests$(SUFFIX)
+SHATRANJ_TESTS_TARGET := $(BINARY_PATH)/fastshatranj_tests$(SUFFIX)
 
 # The shatranj tests link the application (minus its main) so they can also
 # check the PGN output and the termination strings, not just the rules header.
@@ -284,7 +287,7 @@ build_directories:
 	@$(shell mkdir -p $(dir $(OBJECTS)) $(SHATRANJ_TEST_OBJDIRS))
 
 clean:
-	rm -rf $(BUILDDIR) tmp-shatranj $(TARGET) $(TARGET)-tests $(TARGET)-tests.exe $(TARGET).exe ../fastshatranj ../fastshatranj.exe ../fastshatranj-tests ../fastshatranj-tests.exe ../random_mover $(RANDOM_MOVER) $(DUMMY_ENGINE) $(SHATRANJ_RANDOM_MOVER)
+	rm -rf $(BUILDDIR) tmp-shatranj $(TARGET) $(TARGET)-tests $(TARGET)-tests.exe $(TARGET).exe ../fastshatranj ../fastshatranj.exe ../fastshatranj-tests ../fastshatranj-tests.exe ../fastshatranj_tests ../fastshatranj_tests.exe $(SHATRANJ_TESTS_TARGET) ../random_mover $(RANDOM_MOVER) $(DUMMY_ENGINE) $(SHATRANJ_RANDOM_MOVER)
 
 -include $(DEPENDS)
 -include $(SHATRANJ_TEST_DEPENDS)

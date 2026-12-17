@@ -395,9 +395,18 @@ void BaseTournament::playGame(const GamePair<EngineConfiguration, EngineConfigur
         emitGameEnd(match_data, false, false);
     }
 
-    // remove engines if restart is enabled, frees up memory
-    if (white_engine->get()->getConfig().restart) engine_cache_.deleteFromCache(white_engine);
-    if (black_engine->get()->getConfig().restart) engine_cache_.deleteFromCache(black_engine);
+    // remove engines if restart is enabled, frees up memory;
+    // also restart XBoard reuse=0 engines (e.g. Dabbaba, Tiyaga) in place cleanly.
+    if (white_engine->get()->getConfig().restart) {
+        engine_cache_.deleteFromCache(white_engine);
+    } else if (white_engine->get()->shouldRestart()) {
+        restartEngine(white_engine->get());
+    }
+    if (black_engine->get()->getConfig().restart) {
+        engine_cache_.deleteFromCache(black_engine);
+    } else if (black_engine->get()->shouldRestart()) {
+        restartEngine(black_engine->get());
+    }
 
     const auto losing_player = match_data.getLosingPlayer();
     if (!losing_player.has_value()) return;

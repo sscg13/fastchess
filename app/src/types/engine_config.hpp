@@ -22,6 +22,11 @@ struct Limit {
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Limit, tc, nodes, plies)
 
+NLOHMANN_JSON_SERIALIZE_ENUM(ProtocolType, {
+                                               {ProtocolType::UCI, "uci"},
+                                               {ProtocolType::XBOARD, "xboard"},
+                                           })
+
 struct EngineConfiguration {
     // the limit for the engines "go" command
     Limit limit;
@@ -47,6 +52,12 @@ struct EngineConfiguration {
     // Chess variant
     VariantType variant = VariantType::STANDARD;
 
+    // Engine communication protocol (UCI or XBoard/CECP)
+    ProtocolType proto = ProtocolType::UCI;
+
+    // CECP 50-move -> 70-move halfmove-clock offset mode ("auto", "on", "off")
+    std::string xboard_50move_to_70 = "auto";
+
     template <typename T, typename Predicate>
     std::optional<T> getOption(std::string_view option_name, Predicate transform) const {
         const auto it = std::find_if(options.begin(), options.end(),
@@ -67,6 +78,7 @@ struct EngineConfiguration {
         return std::filesystem::path(cmd);
     }
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(EngineConfiguration, name, dir, cmd, args, restart, options, limit, variant)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(EngineConfiguration, name, dir, cmd, args, restart, options, limit,
+                                                variant, proto, xboard_50move_to_70)
 
 }  // namespace fastchess

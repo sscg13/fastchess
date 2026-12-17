@@ -2,6 +2,7 @@
 
 #include <chess.hpp>
 
+#include <cli/cli.hpp>
 #include <game/pgn/pgn_builder.hpp>
 #include <matchmaking/match/match.hpp>
 
@@ -303,7 +304,7 @@ TEST_SUITE("Shatranj") {
         CHECK(stale_result == GameResult::LOSE);
     }
 
-    TEST_CASE("bare king loses after its reply") {
+    TEST_CASE("bare king loses immediately unless it can legally counter-bare") {
         // the side not to move is bare: it has already replied, so it loses
         Board win = boardFrom("6k1/8/8/8/8/8/8/R5K1 w - - 0 1");
         auto [reason_w, result_w] = win.isGameOver();
@@ -316,25 +317,51 @@ TEST_SUITE("Shatranj") {
         CHECK(reason_b == GameResultReason::BARE_KING);
         CHECK(result_b == GameResult::WIN);
 
-        // the bare side is to move: it first gets its reply, nothing is decided
-        Board reply = boardFrom("6k1/8/8/8/8/8/8/R5K1 b - - 0 1");
-        auto [reason_r, result_r] = reply.isGameOver();
-        CHECK(reason_r == GameResultReason::NONE);
-        CHECK(result_r == GameResult::NONE);
+        // bare side to move, enemy's sole piece is out of reach -> immediate loss
+        Board unreachable = boardFrom("6k1/8/8/8/8/8/8/R5K1 b - - 0 1");
+        auto [reason_u, result_u] = unreachable.isGameOver();
+        CHECK(reason_u == GameResultReason::BARE_KING);
+        CHECK(result_u == GameResult::LOSE);
 
-        // after a non-capturing reply the bare king has lost
-        Board moved = reply;
-        moved.makeMove(uci::uciToMove(moved, "g8h8"));
-        auto [reason_m, result_m] = moved.isGameOver();
-        CHECK(reason_m == GameResultReason::BARE_KING);
-        CHECK(result_m == GameResult::WIN);
+        // bare side to move, enemy's sole piece is adjacent but defended by enemy king -> immediate loss
+        Board defended = boardFrom("6k1/6R1/6K1/8/8/8/8/8 b - - 0 1");
+        auto [reason_d, result_d] = defended.isGameOver();
+        CHECK(reason_d == GameResultReason::BARE_KING);
+        CHECK(result_d == GameResult::LOSE);
 
-        // capturing the last enemy piece with the bare king draws (K vs K)
+        // bare side to move, can capture one piece but enemy has >= 2 non-king pieces -> immediate loss
+        Board multi_piece = boardFrom("6k1/5PR1/8/8/8/8/8/K7 b - - 0 1");
+        auto [reason_p, result_p] = multi_piece.isGameOver();
+        CHECK(reason_p == GameResultReason::BARE_KING);
+        CHECK(result_p == GameResult::LOSE);
+
+        // checkmate and stalemate still take priority over bare-king loss
+        Board bared_and_mated = boardFrom("R6k/8/6K1/8/8/8/8/8 b - - 0 1");
+        auto [reason_cm, result_cm] = bared_and_mated.isGameOver();
+        CHECK(reason_cm == GameResultReason::CHECKMATE);
+        CHECK(result_cm == GameResult::LOSE);
+
+        Board bared_and_stalemated = boardFrom("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
+        auto [reason_sm, result_sm] = bared_and_stalemated.isGameOver();
+        CHECK(reason_sm == GameResultReason::STALEMATE);
+        CHECK(result_sm == GameResult::LOSE);
+
+        // bare side to move, enemy's sole piece is adjacent and undefended -> gets its counter-baring reply
         Board rescue = boardFrom("6k1/6R1/8/8/8/8/8/K7 b - - 0 1");
         auto [reason_s, result_s] = rescue.isGameOver();
         CHECK(reason_s == GameResultReason::NONE);
         CHECK(result_s == GameResult::NONE);
 
+        // failing to capture the last enemy piece loses on the next ply
+        Board missed = rescue;
+        const Move blunder = uci::uciToMove(missed, "g8h8");
+        REQUIRE(missed.isLegal(blunder));
+        missed.makeMove(blunder);
+        auto [reason_m, result_m] = missed.isGameOver();
+        CHECK(reason_m == GameResultReason::BARE_KING);
+        CHECK(result_m == GameResult::WIN);
+
+        // capturing the last enemy piece with the bare king draws (K vs K)
         const Move capture = uci::uciToMove(rescue, "g8g7");
         REQUIRE(rescue.isLegal(capture));
         rescue.makeMove(capture);
@@ -505,5 +532,52 @@ TEST_SUITE("Shatranj") {
             CHECK(text.find("illegal") == std::string::npos);
             CHECK(text.find("time") == std::string::npos);
         }
+    }
+
+    TEST_CASE("xboard post thinking line converts to uci info") {
+        using fastchess::engine::UciEngine;
+
+        const auto cp = UciEngine::xboardInfoToUci("  7  91  3  52894 f2f3 d7d6");
+        CHECK(cp == "info depth 7 score cp 91 time 30 nodes 52894");
+        const auto parsed = UciEngine::parseInfo(cp);
+        CHECK(parsed.depth == 7);
+        CHECK(parsed.time == 30);
+        CHECK(parsed.nodes == 52894);
+        REQUIRE(parsed.score.has_value());
+        CHECK(parsed.score->type == fastchess::ScoreType::CP);
+        CHECK(parsed.score->value == 91);
+
+        const auto neg = UciEngine::xboardInfoToUci("12 -245 150 987654 e2e3");
+        CHECK(neg == "info depth 12 score cp -245 time 1500 nodes 987654");
+
+        CHECK(UciEngine::xboardInfoToUci("# comment line").empty());
+        CHECK(UciEngine::xboardInfoToUci("move f2f3").empty());
+        CHECK(UciEngine::xboardInfoToUci("feature done=1").empty());
+    }
+
+    TEST_CASE("shatranj 50move_to_70 engine config option defaults and parses") {
+        fastchess::EngineConfiguration cfg;
+        CHECK(cfg.xboard_50move_to_70 == "auto");
+
+        const auto args = fastchess::cli::Args{
+            "fastshatranj.exe",
+            "-engine",
+            "cmd=app/tests/mock/engine/dummy_engine",
+            "name=Neb",
+            "proto=xboard",
+            "50move_to_70=on",
+            "tc=10/1+0",
+            "-engine",
+            "cmd=app/tests/mock/engine/dummy_engine",
+            "name=Other",
+            "proto=xboard",
+            "xboard_50move_to_70=off",
+            "tc=10/1+0",
+        };
+        fastchess::cli::OptionsParser parser{args};
+        const auto cfgs = parser.getEngineConfigs();
+        REQUIRE(cfgs.size() == 2);
+        CHECK(cfgs[0].xboard_50move_to_70 == "on");
+        CHECK(cfgs[1].xboard_50move_to_70 == "off");
     }
 }

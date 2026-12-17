@@ -44,6 +44,20 @@ struct UciInfo {
     [[nodiscard]] bool isBound() const noexcept { return lowerbound || upperbound; }
 };
 
+struct XboardFeatures {
+    bool ping     = false;
+    bool setboard = false;
+    bool usermove = false;
+    bool reuse    = true;
+    bool memory   = false;
+    bool smp      = false;
+    bool time     = true;
+    bool colors   = true;
+    bool done     = false;
+    std::string myname;
+    std::string variants;
+};
+
 class UciEngine {
    public:
     explicit UciEngine(const EngineConfiguration& config, bool realtime_logging);
@@ -76,7 +90,8 @@ class UciEngine {
     [[nodiscard]] process::Result isready(std::optional<ms> threshold = std::nullopt);
 
     // Sends "position" to the engine and waits for a response.
-    [[nodiscard]] bool position(const std::vector<std::string_view>& moves, const std::string& fen);
+    [[nodiscard]] bool position(const std::vector<std::string_view>& moves, const std::string& fen,
+                                const chess::Board* current_board = nullptr);
 
     [[nodiscard]] bool go(const TimeControl& our_tc, const TimeControl& enemy_tc, chess::Color stm);
 
@@ -93,6 +108,25 @@ class UciEngine {
     process::Result readEngineLowLat(std::string_view last_word, std::optional<ms> threshold = std::nullopt) {
         return readEngine(last_word, threshold);
     }
+
+    // Waits for the engine's move response ("bestmove" for UCI, "move "/resign/result for XBoard).
+    process::Result waitMove(std::optional<ms> threshold = std::nullopt);
+
+    // Interrupts an in-flight search (e.g., on timeout) without closing the process.
+    void stopSearch(bool wait_for_move = true);
+
+    // Called after a move returned by this engine has been accepted as legal on the board.
+    void notifyMoveAccepted();
+
+    [[nodiscard]] bool isXboard() const noexcept { return config_.proto == ProtocolType::XBOARD; }
+    [[nodiscard]] bool shouldRestart() const noexcept { return config_.restart || (isXboard() && !xboard_.reuse); }
+    [[nodiscard]] bool engineResigned() const noexcept { return xboard_resigned_; }
+    [[nodiscard]] const std::optional<std::string>& xboardResultClaim() const noexcept { return xboard_result_claim_; }
+    [[nodiscard]] const std::string& xboardClaimReason() const noexcept { return xboard_claim_reason_; }
+    [[nodiscard]] const XboardFeatures& xboardFeatures() const noexcept { return xboard_; }
+
+    // Parses an XBoard "post" thinking line into a synthetic UCI info line, or empty if not a thinking line.
+    [[nodiscard]] static std::string xboardInfoToUci(std::string_view line);
 
     void setupReadEngine() { process_.setupRead(); }
 
@@ -171,6 +205,23 @@ class UciEngine {
     void loadConfig(const EngineConfiguration& config);
     void sendSetoption(const std::string& name, const std::string& value);
 
+    // XBoard / CECP helpers (implemented in xboard_engine.cpp)
+    [[nodiscard]] tl::expected<bool, std::string> startXboard();
+    [[nodiscard]] bool refreshXboard();
+    [[nodiscard]] process::Result isreadyXboard(std::optional<ms> threshold);
+    [[nodiscard]] bool positionXboard(const std::vector<std::string_view>& moves, const std::string& fen,
+                                      const chess::Board* current_board);
+    [[nodiscard]] bool useXboard70MoveOffset() const noexcept;
+    [[nodiscard]] bool goXboard(const TimeControl& our_tc, const TimeControl& enemy_tc, chess::Color stm);
+    [[nodiscard]] process::Result waitMoveXboard(std::optional<ms> threshold);
+    [[nodiscard]] std::optional<std::string> bestmoveXboard(bool warn_on_error) const;
+    [[nodiscard]] std::string lastInfoLineXboard() const;
+    void parseXboardFeatureLine(std::string_view line);
+    [[nodiscard]] bool sendXboardEditPosition(const std::string& fen);
+    [[nodiscard]] bool sendXboardMove(std::string_view move);
+    void sendXboardLevel(const TimeControl& tc);
+    void quitXboard();
+
     std::vector<const process::Line*> getLines(process::Standard type) const {
         std::vector<const process::Line*> lines;
         for (const auto& line : output_) {
@@ -192,6 +243,20 @@ class UciEngine {
 
     // init on first use
     bool initialized_ = false;
+
+    // XBoard / CECP state
+    XboardFeatures xboard_                = {};
+    int xboard_ping_seq_                  = 0;
+    bool xboard_position_loaded_          = false;
+    bool xboard_engine_playing_           = false;
+    bool xboard_level_sent_               = false;
+    bool xboard_hm_offset_applied_        = false;
+    chess::Color xboard_stm_              = chess::Color::WHITE;
+    std::size_t xboard_sent_moves_        = 0;
+    std::optional<std::string> xboard_pending_move_;
+    mutable bool xboard_resigned_                    = false;
+    mutable std::optional<std::string> xboard_result_claim_;
+    mutable std::string xboard_claim_reason_;
 
     const bool realtime_logging_;
 };
